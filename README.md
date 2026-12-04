@@ -1,10 +1,23 @@
-# Due — Monthly payment reminders (v2)
+# Due — Monthly Payment Reminders
 
-A working take-home assignment with a responsive frontend, real user accounts, monthly scheduling, a durable database job queue and an in-app inbox. PostgreSQL is the hosted database; SQLite is available for quick local development. **This is an improved deployable MVP, not a certified million-user production system.**
+A web application for managing monthly staff salaries and household bills, built with FastAPI, PostgreSQL and a lightweight HTML/CSS/JavaScript frontend.
 
-## VS Code / Windows
+**[Live demo](https://due-reminders-web.onrender.com)** · **[API documentation](https://due-reminders-web.onrender.com/docs)** · **[System design](DESIGN.md)**
 
-Install Python 3.11+ and open this folder in VS Code. In its PowerShell terminal:
+## Features
+
+- Create, view, edit, pause and delete reminders for cooks, cleaners, drivers, dog-walkers, rent and electricity.
+- Configure monthly due dates, local timezones, optional amounts and advance reminders.
+- Mark a selected month's payment as paid without stopping future reminders.
+- View in-app notifications, payment status, delivery history and worker health.
+- Account-based access with password hashing, expiring sessions and ownership checks.
+- Duplicate prevention, version-checked edits and persistent scheduling.
+
+## Run locally
+
+Requires **Python 3.11+**. Open a terminal in the project folder.
+
+### Windows / PowerShell
 
 ```powershell
 py -m venv .venv
@@ -12,68 +25,63 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn app:app --reload
 ```
 
-Open **http://127.0.0.1:8000**. Create an account with an email and a password of at least 12 characters. No demo token is needed. Emails are identifiers only: no verification or email messages are sent. Keep the server running; the scheduler starts automatically locally. API docs are at `/docs`; use the same browser after signing in to authenticate API requests with the session cookie.
+### Linux / macOS
 
-The frontend is served by Python: **do not use VS Code Live Server**. No Node.js or Docker is needed for this quick local path.
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m uvicorn app:app --reload
+```
 
-## Try it
+Open **http://127.0.0.1:8000** and create an account with a password of at least 12 characters. The frontend and API share the same server; no frontend build step is needed. SQLite is used locally unless `DATABASE_URL` is set. The scheduler starts automatically and requires the server to remain running.
 
-1. Create a reminder with today's local due day and a time two minutes in the future; use zero advance days.
-2. Wait for the inbox notification. At midnight, choose the next local day instead.
-3. Edit or pause a reminder. Use the payment-month selector and mark a payment paid; the paid state remains after refresh.
-4. Try a second account in an incognito window to check isolation.
-5. Read the worker indicator and expand Delivery status to inspect outcomes.
+For a quick demonstration, schedule a reminder two minutes ahead in your timezone with zero advance days. Check the inbox after it becomes due. API documentation is available at `/docs`; sign in through the frontend first to use authenticated endpoints in the same browser.
 
-Notifications appear in the website inbox. They are generated even when the browser is closed if the worker remains running, but this version does not alert a closed browser or send email/SMS/push.
+## How it works
 
-## Tests and deterministic demo
+1. Save each monthly rule and its next execution time in UTC.
+2. Poll indexed due reminders in batches every five seconds.
+3. Create a unique monthly job and advance the schedule in one transaction.
+4. Recheck payment and reminder status before writing the inbox notification and completing the job.
+
+PostgreSQL workers use `FOR UPDATE SKIP LOCKED` to avoid claiming the same work concurrently. Calendar calculations handle month-end dates and daylight saving changes. See [DESIGN.md](DESIGN.md) for API choices, error handling and the approach to one million users.
+
+## Tests
 
 ```powershell
+# Windows
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 .\.venv\Scripts\python.exe demo.py
 ```
 
-The demo uses a temporary database and simulated clock. It shows duplicate prevention and retry without waiting for a real date. Test-only demo bearer tokens are enabled explicitly inside test/demo code and cannot be used in hosted production mode. The actual UI uses cookie sessions.
-
-For PostgreSQL integration tests, set `TEST_DATABASE_URL` to a test database. The suite creates an isolated random `test_*` schema and recreates only that schema between tests. It needs permission to create/drop schemas; never provide your application production credentials. Delete the leftover `test_*` schema after a test run if using a persistent test database.
-
-## PostgreSQL locally with Docker
-
-Copy `.env.example` to `.env`, set a URL-safe random `POSTGRES_PASSWORD`, then:
-
-```powershell
-docker compose up --build -d
+```bash
+# Linux / macOS, with the virtual environment active
+python -m unittest discover -s tests -v
+python demo.py
 ```
 
-Open **http://localhost:8000** (use this exact host for the configured origin). Compose starts PostgreSQL, the web app and a separate worker. Database data lives in a named volume; `docker compose down -v` removes it.
+The 28 tests passed against both SQLite and PostgreSQL. They cover ownership, sessions, validation, recurrence, concurrent workers, duplicate requests, cancellation, payments and retries. `demo.py` uses temporary data and a simulated clock.
 
-## Deployment
+To run the suite against PostgreSQL, set `TEST_DATABASE_URL` to a dedicated test database with schema creation permissions. Tests use a random `test_*` schema; remove that schema after testing. Do not use production credentials.
 
-Read **DEPLOY.md**. `render.yaml` describes an always-on web service, worker and PostgreSQL database. It uses paid plans; review the host's cost summary before deploying. No service has been purchased or published by this task.
+## Configuration
 
-## What changed from v1
-
-- PostgreSQL support, pooled connections and `FOR UPDATE SKIP LOCKED` job selection.
-- Separate worker deployment rather than relying on web requests to execute reminders.
-- Accounts with salted password hashes, HttpOnly expiring sessions, logout, login throttling and same-origin write checks.
-- Persistent month-specific paid status, delivery history and worker heartbeat in the UI.
-- Repeatable test coverage and explicit boundaries between implemented features and scale proposals.
-
-The old shared `alice`/`bob` prototype data is not attached to newly registered accounts. Use a fresh local database for the new demo, or retain the old one for reference. Do not delete any database you need. New tables are initialized automatically, but this version does not contain a general legacy-data import or schema migration framework.
-
-## Main files
-
-| File | Purpose |
+| Variable | Purpose |
 | --- | --- |
-| `app.py` | Reminder API, recurrence, queue and worker |
-| `database.py` | PostgreSQL pool and SQLite adapter |
-| `auth.py` | Accounts, sessions and authentication throttling |
-| `static/` | HTML/CSS/JS frontend |
-| `tests/test_app.py` | Business logic, security and concurrency tests |
-| `DESIGN.md` | Assignment response and million-user reasoning |
-| `DEPLOY.md`, `render.yaml` | Hosted deployment instructions and infrastructure definition |
-| `VALIDATION*.txt` | Recorded check results |
+| `DATABASE_URL` | PostgreSQL connection URL; omit for local SQLite |
+| `PUBLIC_ORIGIN` | Exact application URL without a trailing slash |
+| `APP_ENV` | Set to `production` for hosted mode; requires PostgreSQL and an HTTPS origin |
+| `RUN_SCHEDULER` | `1` runs the scheduler within the web process; `0` disables it |
+| `ALLOW_REGISTRATION` | `1` enables account creation; `0` closes registration |
 
-## Operational boundaries
+For a separate worker, set `RUN_SCHEDULER=0` on the web service and run `python app.py worker` with the same database. `compose.yaml` provides PostgreSQL, web and worker services for local Docker use; configure `POSTGRES_PASSWORD` using `.env.example` first.
 
-Hosted mode requires PostgreSQL and an HTTPS `PUBLIC_ORIGIN`, with Secure session cookies. No password recovery, verified email, external notification delivery, billing, account deletion or comprehensive audit system is implemented. Password recovery and ownership verification should use a managed identity service before opening a real consumer service. The application creates its initial schema idempotently; later schema changes need versioned migrations and rollback procedures. Enforce edge rate limits/body limits and configure trusted proxy forwarding before opening registration publicly at scale. Back up and restore-test the database. No million-user performance or availability claim is made.
+## Demo limitations
+
+- Notifications are in-app only; email, SMS and push delivery are not implemented.
+- Payments are user-reported; no money is transferred.
+- The free Render configuration runs the scheduler inside the web service. Processing pauses when the service sleeps; the free database expires after 30 days.
+- Stored occurrences up to 24 hours late are processed; older ones are skipped.
+- Password recovery, email verification and versioned schema migrations remain future work.
+- One-million-user capacity is a design target, not a measured result. The included deployment is an assessment demo.
